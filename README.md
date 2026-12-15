@@ -1,1 +1,6 @@
-# GP2_MutCarGWAS
+# Common variant modifier analysis in heterozygous PRKN and PINK1 pathogenic variant carriers identifies suggestive loci for Parkinson’s disease penetrance
+
+**Background:** Biallelic pathogenic variants in PRKN and PINK1 cause autosomal recessive Parkinson’s disease (PD), whereas the relevance of single heterozygous pathogenic variants remains uncertain. They confer no population-level risk, but functional and subclinical findings suggest a vulnerability whose manifestation may depend on additional modifiers.  
+**Objective:** To test whether common genetic variation modifies PD penetrance in heterozygous carriers. Methods: We performed a genome-wide association study in 727 European-ancestry heterozygous carriers of pathogenic or likely pathogenic PRKN or PINK1 variants (476 affected, 251 unaffected) from the Global Parkinson’s Genetics Program (GP2).  
+**Results:** No variant reached genome-wide significance. Four loci exceeded the suggestive threshold of P<1×10^-5: an intergenic region between DLGAP1 and AKAIN1 (chromosome 18), LOC124906300 (chromosome 3), NKAIN2 (chromosome 6), and ITGA8 (chromosome 10).  
+**Conclusions:** Common-variant modifiers of penetrance in heterozygous PRKN and PINK1 carriers likely have modest effects; the suggestive loci are hypothesis-generating and require replication in larger, multi-ancestry samples.
