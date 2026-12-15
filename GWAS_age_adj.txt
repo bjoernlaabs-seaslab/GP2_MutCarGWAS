@@ -1,0 +1,264 @@
+# Start R session
+R
+
+# Install necessary packages
+install.packages("renv")
+
+# Set working directory
+setwd("~/")
+
+# Save settings of R environment
+renv::init(force = TRUE)
+renv::snapshot()
+
+# Load libraries
+library(data.table)
+library(plyr)
+library(qqman)
+
+
+## Export genotype data
+system2(
+  command = "plink2",
+  args = c(
+    "--pfile", path.expand("~/workspace/gp2_tier2_eu_release11/raw_genotypes/EUR/EUR_release11_vwb"),
+    "--keep", path.expand("~/GP2_release11_PINK1_PRKN_inclusion_list.txt"),
+    "--make-pgen",
+    "--out", path.expand("~/proc/geno_data/EUR_release10_PINK1_PRKN_het_carriers")
+  )
+)
+
+## Prepare pheno data
+# load GWAS samples
+samples <- read.table("~/proc/geno_data/EUR_release10_PINK1_PRKN_het_carriers.psam")
+names(samples) <- c("FID", "IID", "SEX", "PHENO")
+head(samples)
+
+# load eigenvectors
+eigen_data <- read.table("~/workspace/gp2_tier2_eu_release11/raw_genotypes/EUR/EUR_release11_vwb.eigenvec")
+names(eigen_data) <- c("FID", "IID", "PC1", "PC2", "PC3", "PC4", "PC5", "PC6", "PC7", "PC8", "PC9", "PC10")
+head(eigen_data)
+
+# load clinical data
+clin_data <- read.csv("~/workspace/gp2_tier2_eu_release11/clinical_data/master_key_release11_final_vwb.csv")
+clin_data <- clin_data[, c("GP2ID", "age_at_sample_collection", "biological_sex_for_qc", "baseline_GP2_phenotype", "age_of_onset")]
+head(clin_data)
+
+# merge age in pheno_data
+pheno_data <- merge(samples, clin_data, 
+                    by.x = "IID", by.y = "GP2ID",
+                    all.x = TRUE, all.y = FALSE)
+head(pheno_data)
+summary(pheno_data$age_at_sample_collection)
+summary(pheno_data$age_of_onset)
+
+# Transform baseline phenotype to binary
+pheno_data$baseline_GP2_phenotype <- revalue(
+    as.character(pheno_data$baseline_GP2_phenotype),
+    c(
+      "Control"            = "1",
+      "Affected_PD"        = "2",
+      "PD"                 = "2",
+      "Population Control" = "1",
+      "Unaffected"         = "1",
+      "Other"              = NA
+    )
+  )
+
+table(pheno_data$baseline_GP2_phenotype, useNA = "always")
+sum(pheno_data$baseline_GP2_phenotype == 1 & pheno_data$age_at_sample_collection < 20, na.rm = TRUE)
+sum(pheno_data$baseline_GP2_phenotype == 1 & pheno_data$age_at_sample_collection >= 20 & pheno_data$age_at_sample_collection < 40, na.rm = TRUE)
+sum(pheno_data$baseline_GP2_phenotype == 1 & pheno_data$age_at_sample_collection > 40, na.rm = TRUE)
+sum(pheno_data$baseline_GP2_phenotype == 1 & pheno_data$age_at_sample_collection >= 20 & pheno_data$age_at_sample_collection < 50, na.rm = TRUE)
+sum(pheno_data$baseline_GP2_phenotype == 1 & pheno_data$age_at_sample_collection > 50, na.rm = TRUE)
+
+sum(pheno_data$baseline_GP2_phenotype == 1 & is.na(pheno_data$age_at_sample_collection))
+sum(pheno_data$baseline_GP2_phenotype == 2 & is.na(pheno_data$age_at_sample_collection))
+sum(pheno_data$baseline_GP2_phenotype == 2 & is.na(pheno_data$age_of_onset))
+
+# Check biological sex
+table(pheno_data$biological_sex_for_qc, useNA = "always")
+
+# Generate age for adjustment 
+# Age at sample collection for unaffected carriers
+# Age at onset for affected carriers
+pheno_data$age_adj <- NA
+pheno_data$age_adj[pheno_data$baseline_GP2_phenotype == 1] <- pheno_data$age_at_sample_collection[pheno_data$baseline_GP2_phenotype == 1]
+pheno_data$age_adj[pheno_data$baseline_GP2_phenotype == 2] <- pheno_data$age_of_onset[pheno_data$baseline_GP2_phenotype == 2]
+summary(pheno_data$age_adj)
+
+# merge pcs in pheno_data
+pheno_data <- merge(pheno_data, eigen_data[,-1], 
+                    by.x = "IID", by.y = "IID",
+                    all.x = TRUE, all.y = FALSE)
+pheno_data <- pheno_data[,-c(6,7)]
+head(pheno_data)
+
+names(pheno_data)[1:5] <- c("#FID", "IID", "SEX", "PHENO", "AGE")
+names(pheno_data)
+
+## write covariate table
+write.table(pheno_data[,c(1,2,3,5,8:17)], file = "~/proc/clin_data/EUR_release11_PINK1_PRKN_het_carriers.covariates",
+           quote = FALSE, row.names = FALSE, col.names = TRUE)
+write.table(pheno_data[,c(1,2,3,7,8:17)], file = "~/proc/clin_data/EUR_release11_PINK1_PRKN_het_carriers_age_adj.covariates",
+           quote = FALSE, row.names = FALSE, col.names = TRUE)
+
+## write phenotype table
+write.table(pheno_data[,c(1,2,4)], file = "~/proc/clin_data/EUR_release11_PINK1_PRKN_het_carriers.phenotype",
+           quote = FALSE, row.names = FALSE, col.names = TRUE)
+
+## Subset imputed genotype data with PLINK2
+input_dir <- path.expand("~/workspace/gp2_tier2_eu_release11/imputed_genotypes/EUR")
+output_dir <- path.expand("~/proc/imp_data")
+keep_file <- path.expand("~/GP2_release11_PINK1_PRKN_inclusion_list.txt")
+
+dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+
+for (chr in 1:22) {
+
+  message("Processing chromosome ", chr, " of 22")
+
+  input_file <- file.path(
+    input_dir, sprintf("chr%d_EUR_release11_vwb", chr)
+  )
+
+  output_file <- file.path(
+    output_dir, sprintf("chr%02d_EUR_release11_PINK1_PRKN_het_carriers", chr)
+  )
+
+  status <- system2(
+    command = "plink2",
+    args = c(
+      "--pfile", shQuote(input_file),
+      "--keep", shQuote(keep_file),
+      "--make-pgen",
+      "--out", shQuote(output_file)
+    )
+  )
+
+  if (status != 0) {
+    stop("PLINK2 failed for chromosome ", chr)
+  }
+}
+
+message("All 22 chromosomes successfully processed.")
+
+
+## Run GWAS with PLINK2
+input_dir <- path.expand("~/proc/imp_data")
+covar_file <- path.expand("~/proc/clin_data/EUR_release11_PINK1_PRKN_het_carriers_age_adj.covariates")
+
+for (chr in 1:22) {
+
+  message("Running GWAS for chromosome ", chr, " of 22")
+
+  file_prefix <- file.path(
+    input_dir, sprintf("chr%02d_EUR_release11_PINK1_PRKN_het_carriers", chr)
+  )
+
+  status <- system2(
+    command = "plink2",
+    args = c(
+      "--pfile", shQuote(file_prefix),
+      "--glm",
+      "--covar", shQuote(covar_file),
+      "--covar-variance-standardize",
+      "--out", shQuote(file_prefix)
+    )
+  )
+
+  if (status != 0) {
+    stop("PLINK2 GWAS failed for chromosome ", chr)
+  }
+}
+
+message("GWAS successfully completed for all 22 chromosomes.")
+
+library(data.table)
+
+
+
+## Import and filter GWAS results
+input_dir <- path.expand("~/proc/imp_data")
+
+results_list <- vector("list", 22)
+names(results_list) <- sprintf("chr%02d", 1:22)
+
+for (chr in 1:22) {
+
+  message("Processing chromosome ", chr, " of 22")
+
+  input_file <- file.path(
+    input_dir,
+    sprintf("chr%02d_EUR_release11_PINK1_PRKN_het_carriers_age_adj.PHENO1.glm.logistic.hybrid", chr)
+  )
+
+  results <- fread(input_file)
+
+  message("Size before filtering: ",
+          format(object.size(results), units = "Mb"))
+
+  results <- results[TEST == "ADD" & A1_FREQ >= 0.01]
+
+  message("Size after filtering: ",
+          format(object.size(results), units = "Mb"))
+
+  results_list[[chr]] <- results
+}
+
+# Combine results
+results_all <- rbindlist(results_list)
+
+# Exclude missing p-values
+results_all <- results_all[!is.na(results_all$P),]
+
+# Export results
+write.table(results_all, file = "~/GWAS_results_PINK1_PRKN_het_carriers_R11_age_adj.txt",
+           sep = ",", quote = FALSE, row.names = FALSE, col.names = TRUE)
+
+# Import results
+data <- fread("~/GWAS_results_PINK1_PRKN_het_carriers_R11_age_adj.txt")
+names(data)[1] <- "CHR"
+
+# Overall top hit
+data$ID[which.min(data$P)]
+data$ID[which.min(data$P)] <- "rs112612208" 
+
+data_chr3 <- data[data$CHR == 3,] 
+data_chr3[which.min(data_chr3$P),]
+data$ID[data$CHR == 3 & data$POS == 161195437] <- "rs62278052"
+
+data_chr6 <- data[data$CHR == 6,] 
+data_chr6[which.min(data_chr6$P),]
+data$ID[data$CHR == 6 & data$POS == 124704154] <- "rs17766756"
+
+data_chr10 <- data[data$CHR == 10,] 
+data_chr10[which.min(data_chr10$P),]
+data$ID[data$CHR == 10 & data$POS == 15594587] <- "rs1817093"
+
+data_chr5 <- data[data$CHR == 5,] 
+data_chr5[which.min(data_chr5$P),]
+
+snpsOfInterest <- data$ID[seq(which.min(data$P)-1000, which.min(data$P)+1000)]
+snpsOfInterest <- c(snpsOfInterest, data$ID[seq(which(data$CHR == 3 & data$POS == 161195437)-1000, which(data$CHR == 3 & data$POS == 161195437)+1000)])
+snpsOfInterest <- c(snpsOfInterest, data$ID[seq(which(data$CHR == 6 & data$POS == 124704154)-1000, which(data$CHR == 6 & data$POS == 124704154)+1000)])
+snpsOfInterest <- c(snpsOfInterest, data$ID[seq(which(data$CHR == 10 & data$POS == 15594587)-1000, which(data$CHR == 10 & data$POS == 15594587)+1000)])
+
+## Manhattan-Plot ----
+png(file.path("~/GWAS_results_PINK1_PRKN_het_carriers_R11_age_adj.png"),
+    width = 800, height = 450)
+qqman::manhattan(data,
+          chr = "CHR",
+          bp = "POS",
+          snp = "ID",
+          annotatePval = 2.58745e-06,
+          highlight = snpsOfInterest)
+dev.off()
+
+## QQ-Plot ----
+png(file.path("~/GWAS_results_PINK1_PRKN_het_carriers_R11_QQ_age_adj.png"),
+    width = 800, height = 450)
+qqman::qq(data$P)
+dev.off()
+
+q()
